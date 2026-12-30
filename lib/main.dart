@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_doc_scanner/flutter_doc_scanner.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'services/document_export_service.dart';
+
 void main() {
   runApp(const ScanPdfApp());
 }
@@ -49,6 +51,7 @@ class ScannerHomePage extends StatefulWidget {
 
 class _ScannerHomePageState extends State<ScannerHomePage> {
   static const _contentUriChannel = MethodChannel('to_pdf/content_uri');
+  final _exporter = DocumentExportService();
   bool _busy = false;
 
   Future<void> _scanAndShare() async {
@@ -56,21 +59,23 @@ class _ScannerHomePageState extends State<ScannerHomePage> {
     setState(() => _busy = true);
 
     try {
-      final result = await FlutterDocScanner().getScannedDocumentAsPdf(
+      final result = await FlutterDocScanner().getScannedDocumentAsImages(
         page: 30,
+        quality: 1.0,
       );
       if (result == null) return;
+      if (result.images.isEmpty) return;
 
-      final path = await _resolveScannedPdf(result.pdfUri);
-      if (!await File(path).exists()) {
-        throw const FileSystemException(
-          'O PDF digitalizado não foi encontrado.',
-        );
+      final pages = <File>[];
+      for (var index = 0; index < result.images.length; index++) {
+        final path = await _resolveScannedImage(result.images[index], index);
+        pages.add(File(path));
       }
+      final pdf = await _exporter.createPdf(pages);
       await SharePlus.instance.share(
         ShareParams(
           title: 'Enviar documento',
-          files: [XFile(path, mimeType: 'application/pdf')],
+          files: [XFile(pdf.path, mimeType: 'application/pdf')],
         ),
       );
     } on DocScanException catch (error) {
@@ -94,18 +99,19 @@ class _ScannerHomePageState extends State<ScannerHomePage> {
     }
   }
 
-  Future<String> _resolveScannedPdf(String rawUri) async {
+  Future<String> _resolveScannedImage(String rawUri, int index) async {
     final uri = Uri.tryParse(rawUri);
     if (uri?.scheme == 'content') {
       final path = await _contentUriChannel.invokeMethod<String>(
         'copyToCache',
         <String, Object>{
           'uri': rawUri,
-          'fileName': 'scan_${DateTime.now().millisecondsSinceEpoch}.pdf',
+          'fileName':
+              'scan_${DateTime.now().millisecondsSinceEpoch}_$index.jpg',
         },
       );
       if (path == null || path.isEmpty) {
-        throw const FileSystemException('Não foi possível preparar o PDF.');
+        throw const FileSystemException('Não foi possível abrir uma página.');
       }
       return path;
     }
